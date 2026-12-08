@@ -24,38 +24,51 @@
 (defvar knessy-shell-kill-success-buffers t
   "If t, buffers with command output are killed")
 
-(defun knessy--make-callback-sentinel (f buf buferr)
+(defun knessy--make-callback-sentinel (f buf buferr &optional on-error)
  "Return a process sentinel that calls F when the process finishes.
 F is a function of no arguments.
 BUF is the output buffer of the process and BUFERR its standard error
 buffer.
+ON-ERROR, if non-nil, is a function of the event string and the text of
+BUFERR, called when the process does not finish successfully.
 The returned function takes the process PROC and the event string EV.
 When EV is \"finished\\n\", call F, kill BUFERR and return the value of F.
+BUFERR is killed even if F signals an error.
 For any other event, show a message with the process name, command and
 event, and do not call F.
 That message mentions BUFERR for details, unless
 `knessy-shell-always-kill-error-buffers' is non-nil, in which case
 BUFERR is killed instead.
+Then call ON-ERROR, if any, so whoever waits for the process can stop
+waiting, with the text of BUFERR as it was before it was killed.
 BUF is not killed by the sentinel."
   (lambda (proc ev)
     (cond ((s-equals? ev "finished\n")
-           (prog1
-             (funcall f)
-             (kill-buffer buferr)))
+           (unwind-protect
+               (funcall f)
+             (when (buffer-live-p buferr)
+               (kill-buffer buferr))))
           (t
-           (let ((msg (if knessy-shell-always-kill-error-buffers
-                          (progn
-                            (kill-buffer buferr)
-                            (format "Received event from process %s, command \"%s\": %s"
-                                    (process-name proc)
-                                    (process-command proc)
-                                    ev))
-                        (format "Received event from process %s, command \"%s\": %s; see buffer \"%s\" for details"
-                            (process-name proc)
-                            (process-command proc)
-                            ev
-                            (buffer-name buferr)))))
-               (message msg))))))
+           (let* ((stderr-text (if (buffer-live-p buferr)
+                                   (with-current-buffer buferr
+                                     (s-trim (buffer-substring-no-properties (point-min) (point-max))))
+                                 ""))
+                  (msg (if knessy-shell-always-kill-error-buffers
+                           (progn
+                             (when (buffer-live-p buferr)
+                               (kill-buffer buferr))
+                             (format "Received event from process %s, command \"%s\": %s"
+                                     (process-name proc)
+                                     (process-command proc)
+                                     ev))
+                         (format "Received event from process %s, command \"%s\": %s; see buffer \"%s\" for details"
+                                 (process-name proc)
+                                 (process-command proc)
+                                 ev
+                                 (buffer-name buferr)))))
+             (message "%s" msg)
+             (when on-error
+               (funcall on-error ev stderr-text)))))))
 
 (defun knessy--make-process-filter-to-buffer (buf)
  "Return a process filter that writes the process output to BUF.
@@ -196,19 +209,22 @@ The filter is made with `knessy--make-line-filter'."
          (insert msg "\n"))))))
 
 ;; TODO (pgu, 20.05.2026): move everything to knessy--shell-exec-async3
-(defun knessy--shell-exec-async2 (cmd buf buferr callback)
+(defun knessy--shell-exec-async2 (cmd buf buferr callback &optional on-error)
  "Run the shell command CMD in the background and return the process.
 BUF receives the standard output, and BUFERR the standard error.
 CALLBACK is a function of no arguments, called when the process
 finishes successfully.
+ON-ERROR is optional, see `knessy--make-callback-sentinel'.
 This is `knessy--shell-exec-async3' with a filter that just writes the
 output into BUF."
   (knessy--shell-exec-async3
    cmd buf buferr
    (knessy--make-process-filter-to-buffer buf)
-   callback))
+   callback
+   nil
+   on-error))
 
-(defun knessy--shell-exec-async3 (cmd buf buferr filter callback &optional skip-query-on-exit)
+(defun knessy--shell-exec-async3 (cmd buf buferr filter callback &optional skip-query-on-exit on-error)
  "Run the shell command CMD in the background and return the process.
 CMD is run with \"/bin/bash -c\", with the environment variable
 KUBECONFIG set to `knessy-kubeconfig'.
@@ -219,6 +235,8 @@ with `knessy--make-callback-sentinel' when the process finishes
 successfully; BUFERR is killed then.
 SKIP-QUERY-ON-EXIT, if non-nil, stops Emacs from asking for
 confirmation about the process when exiting.
+ON-ERROR is optional, a function called by the sentinel when the process
+does not finish successfully, see `knessy--make-callback-sentinel'.
 The process property `knessy--line-buffer' is initialised to an empty
 string, for the line filters."
   (with-environment-variables (("KUBECONFIG" knessy-kubeconfig))
@@ -228,7 +246,7 @@ string, for the line filters."
                      :buffer buf
                      :stderr buferr
                      :filter filter
-                     :sentinel (knessy--make-callback-sentinel callback buf buferr))))
+                     :sentinel (knessy--make-callback-sentinel callback buf buferr on-error))))
       (process-put process 'knessy--line-buffer "")
       (when skip-query-on-exit
         (set-process-query-on-exit-flag process nil))
@@ -266,6 +284,10 @@ Without it, only BUF is given as the destination."
 CMD, BUF and BUFERR are as in `knessy--shell-exec-async2'.
 CALLBACK is a function of no arguments; when the process finishes
 successfully it is passed to `aio-resolve' to resolve the promise.
+If the process does not finish successfully (kubectl exits non-zero, or
+the process is killed), the promise is rejected with a `user-error' that
+carries the process event and what the process wrote to BUFERR, so
+awaiting the promise signals instead of waiting forever.
 The command and buffer names are logged at level 3."
   (knessy--log 3 (format "Running %s, output: %s, stderr: %s"
                          cmd
@@ -278,7 +300,16 @@ The command and buffer names are logged at level 3."
        (lambda ()
          (aio-resolve
           promise
-          callback))))))
+          callback))
+       (lambda (ev stderr-text)
+         (aio-resolve
+          promise
+          (lambda ()
+            (user-error "%s: %s"
+                        (s-trim ev)
+                        (if (s-blank? stderr-text)
+                            "no error output"
+                          stderr-text)))))))))
 
 (provide 'knessy-process)
 

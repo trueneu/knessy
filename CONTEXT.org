@@ -83,6 +83,12 @@ To try a change, =load-file= the edited files there; do it only when asked.
   =knessy-kubectl-neat= defaults to =~/.krew/bin/kubectl-neat= and is expanded and shell-quoted before invocation, so it supports home-relative paths and paths containing spaces.
   Neat emits minified JSON, so JSON edits with neat enabled use Emacs's built-in =json-pretty-print-buffer= before saving and displaying, with four-space indentation like kubectl.
 
+- A process that does not finish successfully must reject the promise of =knessy--shell-exec-aio=, never leave it pending.
+  =knessy--make-callback-sentinel= takes an optional =on-error= (event, stderr text), threaded through =knessy--shell-exec-async2= and =-async3=.
+  Before this, a failed kubectl call (timeout, auth error) left =knessy--refresh-in-progress= set forever, and the buffer said "Thinking..." and never refreshed again.
+  =knessy--display2-aio= resets the flag and shows the reason on any error, like =knessy--display-linked-aio= does.
+  Reproduce with a fake =knessy-kubectl= script that exits 1, in a batch Emacs: the flag must be nil after the failure and a retry must render.
+
 * Notes index
 - =agent-notes/architecture.md=: how the pieces fit together
 - =agent-notes/shell-and-debug.md=: design of shell and debug container commands

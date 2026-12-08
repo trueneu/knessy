@@ -1692,7 +1692,10 @@ resource type.
 Run the kubectl calls of the view for the current resource type and view
 with `knessy--perform-calls-async', await all of them, and hand the
 results to `knessy--display2-common-part' to render the table.
-Without a configured view, a single call of the default type is made."
+Without a configured view, a single call of the default type is made.
+If a call fails, reset the flag and show a message with the reason, so
+the next refresh is not skipped.
+This is an asynchronous function that returns a promise."
   (knessy--log 3 (format "Display AIO called at %s" (current-time-string)))
   (unless knessy--refresh-in-progress
     (if knessy--debug
@@ -1700,17 +1703,28 @@ Without a configured view, a single call of the default type is made."
       (setq knessy--refresh-in-progress t))
     (knessy--log 4 "Refreshing...")
     (let* ((display-buf (current-buffer)))
-      (knessy--cache-labels-populate-async knessy--context knessy--namespace knessy--resource-type)
-      (let* ((view (ht-get knessy-views (cons knessy--resource-type knessy--view)
-                           `((:calls . (((:type . ,knessy-call-default-type)))))))
-             (calls (asoc-get view :calls))
-             (post-process-fn (asoc-get view :post-process-item nil))
-             (results (let ((promises (aio-await (knessy--perform-calls-async calls)))
-                            (collected '()))
-                          (dolist (promise promises)  ; for some reason, mapcar won't work here. Not a big deal though.
-                            (push (aio-await promise) collected))
-                          collected)))
-        (knessy--display2-common-part display-buf view results post-process-fn)))))
+      (condition-case err
+          (progn
+            (knessy--cache-labels-populate-async knessy--context knessy--namespace knessy--resource-type)
+            (let* ((view (ht-get knessy-views (cons knessy--resource-type knessy--view)
+                                 `((:calls . (((:type . ,knessy-call-default-type)))))))
+                   (calls (asoc-get view :calls))
+                   (post-process-fn (asoc-get view :post-process-item nil))
+                   (results (let ((promises (aio-await (knessy--perform-calls-async calls)))
+                                  (collected '()))
+                              (dolist (promise promises)  ; for some reason, mapcar won't work here. Not a big deal though.
+                                (push (aio-await promise) collected))
+                              collected)))
+              (knessy--display2-common-part display-buf view results post-process-fn)))
+        ;; a failed call must not leave the flag set, or every later refresh of
+        ;; this buffer would be skipped silently
+        (error
+         (when (buffer-live-p display-buf)
+           (with-current-buffer display-buf
+             (setq knessy--refresh-in-progress nil)))
+         (message "Could not refresh %s: %s"
+                  (buffer-name display-buf)
+                  (error-message-string err)))))))
 
 ;; from Rosetta Code, https://rosettacode.org/wiki/Pick_random_element
 (defun knessy--random-choice (items)

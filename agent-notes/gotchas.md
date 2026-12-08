@@ -55,3 +55,11 @@ Byte-compiling evaluates every `require` at the top of a file, which loads the r
 So an option that another file uses while it loads (in a `defcustom` default, for example) has to be defined in a file that does not require that file back.
 Those options live in `knessy-options.el`; this used to fail with a void variable error when they were in `knessy.el`.
 Put any new option of this kind there too.
+
+## Async refresh and the in-progress flag
+
+`knessy--refresh-in-progress` is set at the start of a refresh, and only a finished refresh clears it.
+Every async path that sets it must clear it on every exit, including errors, or the buffer silently stops refreshing.
+An `aio-defun` swallows errors into its returned promise, so nobody sees them unless the body catches them with `condition-case`.
+A pending promise is just as bad as an error: `knessy--shell-exec-aio` must always resolve or reject, see the `on-error` argument of `knessy--make-callback-sentinel`.
+`knessy--reset-in-progress` is the manual way out of a stuck buffer.
