@@ -92,7 +92,13 @@ To try a change, =load-file= the edited files there; do it only when asked.
 - =knessy--caches-populate-async= skips the =get-contexts= call while the =(:ctx)= cache entry is fresh, and then only starts the namespace and api-resources populators, which skip fresh entries themselves.
   So =knessy-mode= (every new buffer) no longer refetches fresh caches.
   Pass =force= when the cache becomes invalid without expiring; the cache is not keyed by kubeconfig, so =knessy--select-config-file= forces.
-  Planned next: =C-u= on a jump command opens the result in a new buffer (the old "sync" meaning of the prefix on jumps is dropped; C-u must reach the suffix through the =knessy-jump= transient, verify in a live Emacs).
+- Jumps can open their result in a new buffer, leaving the current one untouched.
+  =C-u= typed before a transient does NOT reach its suffix commands (checked in Emacs 32 with transient 0.13.9); only =C-u= typed inside the open transient does.
+  So =knessy-jump= has a =--new-buffer= switch (key =-n=), turned on by =:init-value= when the prefix is called with a prefix argument; the jump commands read it with =knessy--jump-new-buffer?=.
+  Each jump calls =knessy--jump-open-buffer-maybe= after reading the resource at point and after its failure checks, before changing any state; it runs =knessy-new=, copies the env and starts the env ring at the parent env.
+  The old "sync with prefix" meaning on =knessy--jump-owner= is gone.
+  Not copied to the new buffer: the regex filter and marks; =knessy--regex= is buffer-local, so the new buffer starts without a regex.
+  Jumps may change the =knessy--last-selected-*= globals (intended); =knessy-kubeconfig= and =knessy--marked= never change on a jump.
   Jumps may change the =knessy--last-selected-*= globals; =knessy-kubeconfig= and =knessy--marked= never change on a jump.
 
 * Notes index

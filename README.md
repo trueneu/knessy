@@ -126,6 +126,9 @@ From the central buffer, you can also change the environment state with addition
 - jump to resource's namespace
 - jump to all resources linked to the resource at point (heavily inspired by [kubectl-tree](https://github.com/ahmetb/kubectl-tree) by ahmetb)
 
+To keep the current buffer as it is, show the result of a jump in a new buffer: call `knessy-jump` with a prefix argument (`C-u j`), or toggle `-n` in the transient.
+The new buffer starts from the state you jumped from, so going back in its history returns there.
+
 And as a bonus, jump to node provider's page (public or private cloud), which doesn't really change your environment, but opens a
 URL in the browser of choice. Public providers currently supported are AWS, Azure and Aliyun.
 

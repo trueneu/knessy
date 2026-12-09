@@ -1151,6 +1151,29 @@ is valid."
         (message "Please enter an integer number.")
         (sit-for 1)))))
 
+(defun knessy--jump-new-buffer? ()
+  "Return non-nil if the running jump should open a new Knessy buffer.
+That is the case when the \"--new-buffer\" switch of the `knessy-jump'
+transient is on.
+Return nil when no transient is active, e.g. for a jump called directly."
+  (and (transient-arg-value "--new-buffer" (transient-args 'knessy-jump)) t))
+
+(defun knessy--jump-open-buffer-maybe ()
+  "Make a jump act on a new Knessy buffer if it was asked to.
+If `knessy--jump-new-buffer?' is non-nil, open a new buffer with
+`knessy-new', give it the env of the current buffer and a fresh env ring
+that starts at that env, so going back leads to the state jumped from.
+The new buffer becomes current, so what the jump does next, setting the
+env and redisplaying, happens there and the old buffer is left unchanged.
+Call it after reading from the current buffer (the resource at point) and
+after the checks that can fail, but before changing any state.
+Otherwise do nothing, and the jump changes the current buffer."
+  (when (knessy--jump-new-buffer?)
+    (let ((env (knessy--env)))
+      (knessy-new)
+      (knessy--set-env env)
+      (knessy--env-ring-reset))))
+
 (defun knessy--jump-namespace ()
   "Switch the buffer to the namespace of the resource at point.
 Set the buffer namespace to that of the resource on the current line.
@@ -1164,6 +1187,7 @@ Signal a `user-error' if the resource is neither namespaced nor a namespace."
                (knessy--id-ns selected-id))))
     (when (null ns)
       (user-error "This command should be used on a namespaced object."))
+    (knessy--jump-open-buffer-maybe)
     (knessy--set-namespace ns)
     (setq knessy--field-selectors nil)
     (setq knessy--label-selectors nil)
@@ -1186,6 +1210,7 @@ Do nothing if the pod has no node assigned yet."
     (when (not (eq obj-sym 'pod))
       (user-error "This command should be used on a pod."))
     (when-let* ((nodename (ht-get* obj "spec" "nodeName")))
+      (knessy--jump-open-buffer-maybe)
       (knessy--set-resource-type "nodes")
       (setq knessy--field-selectors (asoc-zip '("metadata.name") (list nodename)))
       (setq knessy--label-selectors nil)
@@ -1215,6 +1240,7 @@ Do nothing if no node name could be determined."
                         (ht-get* obj "spec" "nodeName"))
                        ((eq obj-sym 'node)
                         (ht-get* obj "metadata" "name")))))
+      (knessy--jump-open-buffer-maybe)
       (knessy--set-resource-type "pods")
       (knessy--set-namespace knessy-all-namespaces-string)
       (setq knessy--field-selectors (asoc-zip '("spec.nodeName") (list nodename)))
@@ -1242,6 +1268,7 @@ matchLabels."
          (children-resource-type (knessy--child-resource-type rt)))
     (cond ((eq owner-sym 'node)
            (progn
+             (knessy--jump-open-buffer-maybe)
              (knessy--set-resource-type children-resource-type)
              (setq knessy--field-selectors (asoc-zip '("spec.nodeName") (list name)))
              (setq knessy--label-selectors nil)
@@ -1252,6 +1279,7 @@ matchLabels."
             (if-let* ((selector (ht-get spec "selector")))
                 (if-let* ((match-labels (ht-get selector "matchLabels")))
                     (progn
+                      (knessy--jump-open-buffer-maybe)
                       (knessy--set-resource-type children-resource-type)
                       (setq knessy--label-selectors (ht->alist match-labels))
                       (setq knessy--field-selectors nil)
@@ -1275,6 +1303,7 @@ Signal a `user-error' if there is no resource on the current line."
          (name (knessy--id-name selected-id)))
     (unless selected-id
       (user-error "No resource on this line"))
+    (knessy--jump-open-buffer-maybe)
     (knessy--set-resource-type knessy-linked-resource-type-string)
     (when ns
       (knessy--set-namespace ns))
@@ -1315,8 +1344,7 @@ Fetch the object with kubectl synchronously and take the first entry of
 its metadata.ownerReferences.
 Switch the buffer to the resource type of the owner kind, with a field
 selector on metadata.name set to the owner name and no label selectors.
-Redisplay by calling `knessy--display2' interactively, so a prefix
-argument makes the redisplay synchronous.
+Redisplay asynchronously.
 Signal an `error' if the object has no metadata or no ownerReferences, or
 if they are empty."
   (interactive)
@@ -1334,10 +1362,11 @@ if they are empty."
                        (owner-resource-type (knessy--kind->resource-type owner-kind)))
                   (message "owner kind %s" owner-kind)
                   (message "owner resource type %s" owner-resource-type)
+                  (knessy--jump-open-buffer-maybe)
                   (knessy--set-resource-type owner-resource-type)
                   (setq knessy--field-selectors `(("metadata.name" . ,owner-name)))
                   (setq knessy--label-selectors nil)
-                  (call-interactively #'knessy--display2))
+                  (knessy--display2))
               (error "Object ownerReferences are empty"))
           (error "Object metadata has no ownerReferences"))
       (error "Object has no metadata"))))
@@ -1430,7 +1459,15 @@ Signal a `user-error' if the resource type does not support selectors."
   knessy-jump ()
   "Show a menu of jumps from the resource at point to related resources.
 The jumps go to children, linked resources, the owner, the node, the pods
-of a node, the namespace, and the provider page of the node."
+of a node, the namespace, and the provider page of the node.
+With the \"--new-buffer\" switch on, a jump shows its result in a new
+Knessy buffer and leaves the current one unchanged.
+Calling this command with a prefix argument, such as \\[universal-argument],
+turns the switch on from the start."
+  :init-value (lambda (obj)
+                (oset obj value (when current-prefix-arg '("--new-buffer"))))
+  ["Options"
+   ("-n" "open the result in a new buffer" "--new-buffer")]
   ["Jump to"
    ("c" "children" knessy--jump-children)
    ("l" "linked" knessy--jump-linked)
