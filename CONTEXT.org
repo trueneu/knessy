@@ -89,6 +89,12 @@ To try a change, =load-file= the edited files there; do it only when asked.
   =knessy--display2-aio= resets the flag and shows the reason on any error, like =knessy--display-linked-aio= does.
   Reproduce with a fake =knessy-kubectl= script that exits 1, in a batch Emacs: the flag must be nil after the failure and a retry must render.
 
+- =knessy--caches-populate-async= skips the =get-contexts= call while the =(:ctx)= cache entry is fresh, and then only starts the namespace and api-resources populators, which skip fresh entries themselves.
+  So =knessy-mode= (every new buffer) no longer refetches fresh caches.
+  Pass =force= when the cache becomes invalid without expiring; the cache is not keyed by kubeconfig, so =knessy--select-config-file= forces.
+  Planned next: =C-u= on a jump command opens the result in a new buffer (the old "sync" meaning of the prefix on jumps is dropped; C-u must reach the suffix through the =knessy-jump= transient, verify in a live Emacs).
+  Jumps may change the =knessy--last-selected-*= globals; =knessy-kubeconfig= and =knessy--marked= never change on a jump.
+
 * Notes index
 - =agent-notes/architecture.md=: how the pieces fit together
 - =agent-notes/shell-and-debug.md=: design of shell and debug container commands

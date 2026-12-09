@@ -644,7 +644,8 @@ FILENAME is read interactively, from `~/.kube' by default, and the
 file must exist.
 If FILENAME is nil, `~/.kube/config' is used.
 Set `knessy-kubeconfig' to the expanded file name, and start the
-asynchronous refresh of the caches with `knessy--caches-populate-async'.
+forced asynchronous refresh of the caches with
+`knessy--caches-populate-async'.
 Signal an error if the file does not exist."
   (interactive
    (list (read-file-name "kubeconfig: " "~/.kube" nil t)))
@@ -652,7 +653,8 @@ Signal an error if the file does not exist."
     (if (file-exists-p (expand-file-name filename))
         (progn
           (setq knessy-kubeconfig (expand-file-name filename))
-          (knessy--caches-populate-async))
+          ;; the caches are not keyed by kubeconfig, so they must be refetched
+          (knessy--caches-populate-async t))
 
       (error "Kubectl config file '%s' does not exist!" filename))))
 
@@ -1912,7 +1914,7 @@ Use `knessy-new' to create a fresh Knessy buffer instead."
 
 (define-derived-mode knessy-mode tabulated-list-mode "Knessy"
   "Mode for Knessy buffers.
-Disable undo, start populating the caches asynchronously with
+Disable undo, refresh the stale caches asynchronously with
 `knessy--caches-populate-async', and set up a buffer-local mode line
 entry.
 The entry shows context, namespace and resource type, plus the view,
@@ -1921,7 +1923,6 @@ the linked root, label and field selectors and the regex, when set."
   ;; the `knessy--view' default is computed once at load time, so it would miss
   ;; `knessy-default-view-alist'
   (setq knessy--view (knessy--view-for knessy--resource-type))
-  ;; TODO (pgu, 22.05.2026): (knessy--caches-populate-async) should only populate them if needed
   (knessy--caches-populate-async)
   ;; FIXME: hack to work around my kubel hacks
   ;; `setq-local': `mode-line-misc-info' is not buffer-local by default, a plain

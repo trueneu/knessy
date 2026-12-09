@@ -646,30 +646,41 @@ Return value is not meaningful."
 
 
 
-(defun knessy--caches-populate-async ()
- "Start an asynchronous refresh of the main caches.
-Run `kubectl config get-contexts --output name' in the background.
+(defun knessy--caches-populate-async (&optional force)
+ "Start an asynchronous refresh of the main caches, where they are stale.
+Unless FORCE is non-nil, do nothing if the contexts cache (:ctx) in
+`knessy--cache' is still fresh; the namespaces and api-resources
+populators skip fresh entries by themselves, so they are started in that
+case, and only fetch what is missing or stale.
+If the contexts are stale, or FORCE is non-nil, run `kubectl config
+get-contexts --output name' in the background.
 When it finishes, a message is shown, the list of contexts is stored
 in `knessy--cache' under (:ctx), and then
 `knessy--cache-namespaces-populate-async' and
 `knessy--cache-resource-types-populate-async' are called.
+Pass FORCE after anything that makes the cache invalid without expiring
+it, such as a change of the kubeconfig, which is not part of the cache keys.
 Return value is not meaningful."
-  (let ((buf (knessy--utils-make-buffer (generate-new-buffer-name (knessy--utils-kubectl-buffer-name "context-cache" t t t))))
-        (buferr (knessy--utils-make-buffer (generate-new-buffer-name (knessy--utils-kubectl-buffer-name "context-cache" t t t t)))))
-    ;; TODO: the actual command should not live here
-    (knessy--shell-exec-async2
-     (concat knessy-kubectl " config get-contexts --output name")
-     buf
-     buferr
-     (lambda ()
-       (message "Refreshed available contexts")
-       (knessy--cache-set
-        knessy--cache
-        '(:ctx)
-        (knessy--utils-read-buffer buf))
-       ;; TODO (pgu, 19.05.2026): hack
-       (knessy--cache-namespaces-populate-async)
-       (knessy--cache-resource-types-populate-async)))))
+  (if (and (not force) (knessy--cache-fresh-p knessy--cache '(:ctx)))
+      (progn
+        (knessy--cache-namespaces-populate-async)
+        (knessy--cache-resource-types-populate-async))
+    (let ((buf (knessy--utils-make-buffer (generate-new-buffer-name (knessy--utils-kubectl-buffer-name "context-cache" t t t))))
+          (buferr (knessy--utils-make-buffer (generate-new-buffer-name (knessy--utils-kubectl-buffer-name "context-cache" t t t t)))))
+      ;; TODO: the actual command should not live here
+      (knessy--shell-exec-async2
+       (concat knessy-kubectl " config get-contexts --output name")
+       buf
+       buferr
+       (lambda ()
+         (message "Refreshed available contexts")
+         (knessy--cache-set
+          knessy--cache
+          '(:ctx)
+          (knessy--utils-read-buffer buf))
+         ;; TODO (pgu, 19.05.2026): hack
+         (knessy--cache-namespaces-populate-async)
+         (knessy--cache-resource-types-populate-async))))))
 
 ;; FIXME: any async functions should not be dependent on buffer-local variables because the user may
 ;;   change the current buffer while the function is running :D
